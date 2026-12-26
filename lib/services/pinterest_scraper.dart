@@ -1,10 +1,11 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:http/http.dart' as http;
 
 import 'filter_service.dart';
+import 'http_json.dart';
+import 'pinterest_browser.dart';
 import 'wallpaper_source.dart';
 
 /// Fetches wallpaper candidates from Pinterest WITHOUT the official API.
@@ -25,14 +26,24 @@ import 'wallpaper_source.dart';
 /// logged-in cookie jar.
 class PinterestScraper implements WallpaperSource {
   final FilterService filters;
-  final HeadlessInAppWebView? _headless;
+  final PinterestBrowser browser;
+
+  /// Public board URLs mixed in with the feed.
+  final List<String> boards;
 
   /// When set (e.g. from an enabled category), scopes the headless search to
   /// this phrase instead of the user's own include-keywords.
   final String? queryOverride;
 
-  PinterestScraper(this.filters, {HeadlessInAppWebView? headlessWebView, this.queryOverride})
-      : _headless = headlessWebView;
+  final http.Client _client;
+
+  PinterestScraper(
+    this.filters,
+    this.browser, {
+    this.boards = const [],
+    this.queryOverride,
+    http.Client? client,
+  }) : _client = client ?? sharedHttpClient;
 
   static const _homeFeed = 'https://www.pinterest.com/';
   static const _searchBase = 'https://www.pinterest.com/search/pins/?q=';
@@ -41,59 +52,31 @@ class PinterestScraper implements WallpaperSource {
   String get name => 'Pinterest';
 
   /// Feed (or keyword-scoped search) plus up to [maxBoards] public boards from
-  /// Settings. Returns raw candidates; filtering happens in the caller.
+  /// Settings. Returns raw candidates; filtering happens in the caller. Only
+  /// throws when the feed failed and the boards gave nothing either.
   @override
   Future<List<PinCandidate>> fetch({int scrollRounds = 4, int maxBoards = 3}) async {
-    final out = <PinCandidate>[];
-    // A dead feed (logged out / markup change) must not take down the other
-    // sources, so boards are still attempted after a feed failure.
-    try {
-      out.addAll(await _fetchFeed(scrollRounds: scrollRounds));
-    } catch (_) {}
-    for (final b in _extraBoards().take(maxBoards)) {
-      try {
-        out.addAll(await fetchBoardPins(b));
-      } catch (_) {}
-    }
+    Object? feedError;
+    final parts = await Future.wait([
+      _fetchFeed(scrollRounds: scrollRounds).catchError((Object e) {
+        feedError = e;
+        return const <PinCandidate>[];
+      }),
+      for (final b in boards.take(maxBoards)) fetchBoardPins(b).catchError((_) => const <PinCandidate>[]),
+    ]);
+    final out = [for (final p in parts) ...p];
+    if (out.isEmpty && feedError != null) throw feedError!;
     return out;
   }
 
-  /// Headless scrape of the home feed or a keyword search. Uses the WebView
-  /// handed in at construction, or a short-lived one when none was given.
-  Future<List<PinCandidate>> _fetchFeed({int scrollRounds = 4}) async {
+  /// Headless scrape of the home feed or a keyword search.
+  Future<List<PinCandidate>> _fetchFeed({required int scrollRounds}) async {
     final queries = queryOverride != null ? [queryOverride!] : filters.activeQueries();
-    final startUrl = queries.isEmpty
+    final url = queries.isEmpty
         ? _homeFeed
         : '$_searchBase${Uri.encodeQueryComponent(queries[Random().nextInt(queries.length)])}';
-
-    final webView = _headless ?? HeadlessInAppWebView(initialUrlRequest: URLRequest(url: WebUri(startUrl)));
-    if (_headless == null) {
-      await webView.run();
-    } else {
-      await webView.webViewController?.loadUrl(urlRequest: URLRequest(url: WebUri(startUrl)));
-    }
-    // Give the SPA time to boot.
-    await Future<void>.delayed(const Duration(seconds: 4));
-
-    for (var i = 0; i < scrollRounds; i++) {
-      await webView.webViewController?.evaluateJavascript(source: 'window.scrollBy(0, window.innerHeight * 3);');
-      await Future<void>.delayed(const Duration(seconds: 2));
-    }
-
-    final raw = await webView.webViewController?.evaluateJavascript(source: _extractJs);
-
-    if (_headless == null) {
-      await webView.dispose();
-    }
-
-    return _parseExtracted(raw);
+    return parseExtracted(await browser.extract(url, js: _extractJs, scrollRounds: scrollRounds));
   }
-
-  List<String> _extraBoards() => (filters.prefs.getString('extra_boards') ?? '')
-      .split('\n')
-      .map((e) => e.trim())
-      .where((e) => e.isNotEmpty)
-      .toList();
 
   /// Public boards need no login. Used for explicit board URLs in Settings.
   /// Example board: `https://www.pinterest.com/username/board-slug/`
@@ -103,32 +86,42 @@ class PinterestScraper implements WallpaperSource {
     final user = m.group(1)!;
     final slug = m.group(2)!;
     final uri = Uri.parse('https://widgets.pinterest.com/v3/pidgets/boards/$user/$slug/pins/');
-    final resp = await http.get(uri);
-    if (resp.statusCode != 200) return [];
-    final data = jsonDecode(resp.body) as Map<String, dynamic>;
-    final pins = (data['data']?['pins'] as List?) ?? [];
-    // Live quirk (verified 2026-10-07): the pidgets endpoint returns 50 pins
-    // with image keys '236x'/'237x'/'564x' — there is NO 'orig' key. Full-res
-    // is derived by swapping the size prefix for '/originals/' (HTTP 200;
-    // '/orig/' returns 403).
-    final out = [
-      for (final p in pins)
-        if (p is Map && p['id'] != null && p['is_video'] != true)
-          PinCandidate(
-            pinId: p['id'].toString(),
-            pageUrl: 'https://www.pinterest.com/pin/${p['id']}/',
-            // Best thumbnail as-is; WallpaperService tries the
-            // '/originals/' upgrade first and falls back to this.
-            imageUrl: ((p['images']?['564x']?['url'] ??
-                    p['images']?['237x']?['url'] ??
-                    p['images']?['236x']?['url']) as String?) ??
-                '',
-            title: p['description'] as String?,
-          ),
-    ];
-    out.removeWhere((c) => c.imageUrl.isEmpty);
+    return parseBoard(await getJson(_client, uri, source: name));
+  }
+
+  /// Maps a pidgets board response onto [PinCandidate]s.
+  ///
+  /// Live quirk (verified 2026-10-07): image keys are '236x'/'237x'/'564x' —
+  /// there is NO 'orig' key. WallpaperService derives full-res by swapping the
+  /// size prefix for '/originals/' and falls back to this thumbnail.
+  static List<PinCandidate> parseBoard(Object? body) {
+    final data = body is Map ? body['data'] : null;
+    final pins = data is Map ? data['pins'] : null;
+    if (pins is! List) return const [];
+    final out = <PinCandidate>[];
+    for (final p in pins) {
+      if (p is! Map || p['id'] == null || p['is_video'] == true) continue;
+      final images = p['images'];
+      if (images is! Map) continue;
+      final image = images['564x'] ?? images['237x'] ?? images['236x'];
+      if (image is! Map) continue;
+      final url = image['url'];
+      if (url is! String || url.isEmpty) continue;
+      out.add(PinCandidate(
+        pinId: p['id'].toString(),
+        pageUrl: 'https://www.pinterest.com/pin/${p['id']}/',
+        imageUrl: url,
+        title: p['description'] as String?,
+        width: _dimension(image['width']),
+        height: _dimension(image['height']),
+        isThumbnailSize: true,
+      ));
+    }
     return out;
   }
+
+  /// 0 means "not loaded yet" in the feed, i.e. unknown.
+  static int? _dimension(Object? v) => v is num && v > 0 ? v.toInt() : null;
 
   // ---------------------------------------------------------------- JS ---
 
@@ -159,7 +152,8 @@ class PinterestScraper implements WallpaperSource {
 })()
 ''';
 
-  List<PinCandidate> _parseExtracted(Object? raw) {
+  /// Maps the JSON returned by [_extractJs] onto [PinCandidate]s.
+  static List<PinCandidate> parseExtracted(Object? raw) {
     try {
       final text = raw?.toString() ?? '[]';
       final list = jsonDecode(text) as List;
@@ -171,8 +165,9 @@ class PinterestScraper implements WallpaperSource {
               pageUrl: 'https://www.pinterest.com/pin/${e['id']}/',
               imageUrl: e['img'] as String,
               title: (e['title'] as String?)?.isEmpty == true ? null : e['title'] as String?,
-              width: (e['w'] as num?)?.toInt(),
-              height: (e['h'] as num?)?.toInt(),
+              width: _dimension(e['w']),
+              height: _dimension(e['h']),
+              isThumbnailSize: true,
             ),
       ];
     } catch (_) {

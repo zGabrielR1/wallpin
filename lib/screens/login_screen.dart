@@ -34,6 +34,7 @@ class _LoginScreenState extends State<LoginScreen> {
       '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
   InAppWebViewController? _controller;
+  bool _leaving = false;
 
   /// Strict logged-in probe → JSON `{loggedIn, username}`.
   static const _detectJs = r'''
@@ -60,15 +61,15 @@ class _LoginScreenState extends State<LoginScreen> {
     final url = await c.getUrl();
     if (url == null || !url.host.contains('pinterest.com') || url.path.contains('/login')) return;
     final raw = await c.evaluateJavascript(source: _detectJs);
-    if (raw == null) return;
+    // Two page loads can finish close together; only the first may navigate.
+    if (raw == null || !mounted || _leaving) return;
     try {
       final data = jsonDecode(raw.toString()) as Map<String, dynamic>;
       if (data['loggedIn'] == true) {
         await widget.session.setLoggedIn(data['username'] as String?);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Logged in! Fetching your feed…')));
-          Navigator.pushReplacementNamed(context, '/');
-        }
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Logged in! Fetching your feed…')));
+        _goHome();
       }
     } catch (_) {
       // Non-JSON / page still booting — ignore, the user can tap Continue.
@@ -77,13 +78,20 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _continueManually() async {
     await widget.session.setLoggedIn(widget.session.username);
-    if (mounted) Navigator.pushReplacementNamed(context, '/');
+    if (mounted) _goHome();
+  }
+
+  /// Clears the stack: this screen can be opened from Settings, on top of an
+  /// existing home screen.
+  void _goHome() {
+    if (_leaving) return;
+    _leaving = true;
+    Navigator.pushNamedAndRemoveUntil(context, '/', (_) => false);
   }
 
   /// Clears the WebView cookie jar and the stored flag → next login screen is
   /// a fresh account.
   Future<void> _logoutAndSwitch() async {
-    await CookieManager.instance().deleteAllCookies();
     await widget.session.logout();
     final c = _controller;
     if (c != null) {
@@ -98,6 +106,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final loggedIn = widget.session.isLoggedIn;
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Pinterest account'),
@@ -105,8 +114,8 @@ class _LoginScreenState extends State<LoginScreen> {
           if (loggedIn)
             TextButton.icon(
               onPressed: _logoutAndSwitch,
-              icon: const Icon(Icons.logout, color: Colors.white),
-              label: const Text('Log out', style: TextStyle(color: Colors.white)),
+              icon: const Icon(Icons.logout),
+              label: const Text('Log out'),
             ),
         ],
       ),
@@ -115,11 +124,12 @@ class _LoginScreenState extends State<LoginScreen> {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
-            color: loggedIn ? Colors.green.shade100 : Colors.orange.shade100,
+            color: loggedIn ? scheme.secondaryContainer : scheme.tertiaryContainer,
             child: Text(
               loggedIn
                   ? 'Signed in as ${widget.session.username ?? 'your account'}. Log in below to switch accounts.'
                   : 'Not signed in. Log in below — WallPin never sees your password, it only reuses the session to read your own home feed.',
+              style: TextStyle(color: loggedIn ? scheme.onSecondaryContainer : scheme.onTertiaryContainer),
             ),
           ),
           Expanded(

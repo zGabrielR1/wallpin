@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'history_store.dart';
+
 /// Foreground API for the native auto-change scheduler.
 ///
 /// The actual periodic work is a pure-native Android Worker
@@ -24,6 +26,11 @@ class SchedulerService {
     await apply(p);
   }
 
+  static Map<String, int> _cacheLimits(SharedPreferences p) => {
+        'maxEntries': HistoryStore.maxEntriesOf(p),
+        'retentionDays': HistoryStore.retentionDaysOf(p),
+      };
+
   /// (Re)applies the saved schedule to the native WorkManager. Idempotent —
   /// called on every app launch so updates/reboots never lose the schedule
   /// (the native side also uses UPDATE policy, so this never duplicates).
@@ -35,8 +42,7 @@ class SchedulerService {
       }
       await _channel.invokeMethod('schedule', {
         'hours': intervalHours(p),
-        'maxEntries': p.getInt('history_max_entries') ?? 10,
-        'retentionDays': p.getInt('history_retention_days') ?? 30,
+        ..._cacheLimits(p),
       });
     } catch (_) {
       // Non-Android (or channel missing) → foreground-only mode, no crash.
@@ -46,10 +52,7 @@ class SchedulerService {
   /// Triggers one background change right now (Settings "test" button).
   static Future<void> runNow(SharedPreferences p) async {
     try {
-      await _channel.invokeMethod('runNow', {
-        'maxEntries': p.getInt('history_max_entries') ?? 10,
-        'retentionDays': p.getInt('history_retention_days') ?? 30,
-      });
+      await _channel.invokeMethod('runNow', _cacheLimits(p));
     } catch (_) {}
   }
 }

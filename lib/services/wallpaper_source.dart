@@ -20,6 +20,10 @@ class PinCandidate {
   final int? width;
   final int? height;
 
+  /// True when [width]/[height] measure a thumbnail: good enough to tell the
+  /// orientation, but they say nothing about the full image's resolution.
+  final bool isThumbnailSize;
+
   PinCandidate({
     required this.pinId,
     required this.pageUrl,
@@ -27,6 +31,7 @@ class PinCandidate {
     this.title,
     this.width,
     this.height,
+    this.isThumbnailSize = false,
   });
 }
 
@@ -35,7 +40,7 @@ class PinCandidate {
 /// Implementations are cheap to construct and hold no session/WebView state
 /// beyond what they are given at construction. [fetch] returns *raw*
 /// candidates — keyword/orientation filtering is applied once by the caller
-/// (HomeScreen / PrefetchService) so every source is filtered identically.
+/// (collectCandidates) so every source is filtered identically.
 abstract class WallpaperSource {
   /// Human-readable name, shown in status text.
   String get name;

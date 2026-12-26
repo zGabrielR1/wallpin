@@ -15,7 +15,9 @@ void main() {
   test('every category maps to a non-empty term for each source', () {
     for (final c in kCategories) {
       expect(c.wallhaven, isNotEmpty, reason: '${c.name} wallhaven');
-      expect(c.konachan, isNotEmpty, reason: '${c.name} konachan');
+      // Konachan is all anime, so that category needs no tag there.
+      if (c.name != 'Anime') expect(c.konachan, isNotEmpty, reason: '${c.name} konachan');
+      expect(c.safebooru, isNotEmpty, reason: '${c.name} safebooru');
       expect(c.openverse, isNotEmpty, reason: '${c.name} openverse');
       expect(c.pinterest, isNotEmpty, reason: '${c.name} pinterest');
     }

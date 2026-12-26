@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import 'package:http/http.dart' as http;
 
+import 'http_json.dart';
 import 'wallpaper_source.dart';
 
 /// Wallpaper source backed by the Moebooru JSON API used by Konachan
@@ -9,8 +8,9 @@ import 'wallpaper_source.dart';
 /// also serves NSFW when not tag-filtered).
 ///
 /// Keyless and abundant: `order:random` returns a fresh set every roll, and
-/// the API gives full-resolution `file_url`s plus real dimensions, so the
-/// shared portrait filter works untouched.
+/// the API gives full-resolution `file_url`s plus real dimensions. The catalog
+/// is desktop wallpapers: practically nothing is portrait (checked live
+/// 2026-12-26), so buildSources skips it while "Portrait only" is on.
 class KonachanSource implements WallpaperSource {
   /// `net` = SFW mirror, `com` = includes questionable/explicit unless
   /// [safeOnly] filters them by tag.
@@ -31,7 +31,7 @@ class KonachanSource implements WallpaperSource {
     this.safeOnly = true,
     this.limit = 24,
     http.Client? client,
-  }) : _client = client ?? http.Client();
+  }) : _client = client ?? sharedHttpClient;
 
   @override
   String get name => 'Konachan';
@@ -52,14 +52,7 @@ class KonachanSource implements WallpaperSource {
 
   @override
   Future<List<PinCandidate>> fetch({int scrollRounds = 4}) async {
-    final resp = await _client.get(searchUri(), headers: {
-      // Konachan 403s the default Dart/curl UA.
-      'User-Agent': 'WallPin/0.1 (personal wallpaper roulette)',
-    });
-    if (resp.statusCode != 200) {
-      throw Exception('Konachan search failed: HTTP ${resp.statusCode}');
-    }
-    return parsePosts(jsonDecode(resp.body));
+    return parsePosts(await getJson(_client, searchUri(), source: name));
   }
 
   /// Maps a Moebooru `/post.json` array onto [PinCandidate]s. Pure and

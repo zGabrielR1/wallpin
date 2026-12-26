@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import 'package:http/http.dart' as http;
 
+import 'http_json.dart';
 import 'wallpaper_source.dart';
 
 /// Wallpaper source backed by the Openverse API
@@ -31,7 +30,7 @@ class OpenverseSource implements WallpaperSource {
     this.apiKey,
     this.limit = 20,
     http.Client? client,
-  }) : _client = client ?? http.Client();
+  }) : _client = client ?? sharedHttpClient;
 
   @override
   String get name => 'Openverse';
@@ -51,15 +50,9 @@ class OpenverseSource implements WallpaperSource {
 
   @override
   Future<List<PinCandidate>> fetch({int scrollRounds = 4}) async {
-    final headers = <String, String>{
-      'User-Agent': 'WallPin/0.1 (personal wallpaper roulette)',
+    return parseResults(await getJson(_client, searchUri(), source: name, headers: {
       if (apiKey != null && apiKey!.isNotEmpty) 'Authorization': 'Bearer $apiKey',
-    };
-    final resp = await _client.get(searchUri(), headers: headers);
-    if (resp.statusCode != 200) {
-      throw Exception('Openverse search failed: HTTP ${resp.statusCode}');
-    }
-    return parseResults(jsonDecode(resp.body));
+    }));
   }
 
   /// Maps an Openverse `/v1/images/` response onto [PinCandidate]s. Pure and

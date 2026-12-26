@@ -25,11 +25,22 @@ android {
         versionName = flutter.versionName
     }
 
+    // CI passes the release key in the environment (.github/workflows/build.yml).
+    val releaseKeystore = System.getenv("WALLPIN_KEYSTORE")?.takeIf { it.isNotEmpty() }
+    if (releaseKeystore != null) {
+        signingConfigs.create("release") {
+            storeFile = file(releaseKeystore)
+            storePassword = System.getenv("WALLPIN_KEYSTORE_PASSWORD")
+            keyAlias = "wallpin"
+            keyPassword = System.getenv("WALLPIN_KEYSTORE_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
-            // Signed with the debug keys so `flutter build apk --release`
-            // produces an installable APK without a personal keystore.
-            signingConfig = signingConfigs.getByName("debug")
+            // Local builds without the key fall back to debug signing, so
+            // `flutter build apk --release` still gives an installable APK.
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }
 }

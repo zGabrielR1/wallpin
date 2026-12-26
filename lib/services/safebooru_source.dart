@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import 'package:http/http.dart' as http;
 
+import 'http_json.dart';
 import 'wallpaper_source.dart';
 
 /// Wallpaper source backed by the Safebooru JSON API
@@ -12,20 +11,25 @@ import 'wallpaper_source.dart';
 /// Keyless, `sort:random` gives a fresh set every roll, and each post carries
 /// real `width`/`height` so the shared portrait filter works untouched.
 ///
-/// Tag syntax is the Danbooru/Moebooru family, so it reuses the same per-category
-/// tag terms as [KonachanSource].
+/// Tag syntax is the Danbooru/Moebooru family, but the two sites
+/// use different tags, so categories map to each one separately.
 class SafebooruSource implements WallpaperSource {
   /// Space-separated tags, e.g. `scenery landscape`. Empty = everything.
   final String tags;
+
+  /// Only ask for images at least this tall. The portrait filter would drop
+  /// shorter ones anyway, so this leaves more usable results per request.
+  final int? minHeight;
 
   final int limit;
   final http.Client _client;
 
   SafebooruSource({
     this.tags = '',
+    this.minHeight,
     this.limit = 24,
     http.Client? client,
-  }) : _client = client ?? http.Client();
+  }) : _client = client ?? sharedHttpClient;
 
   @override
   String get name => 'Safebooru';
@@ -35,6 +39,7 @@ class SafebooruSource implements WallpaperSource {
   Uri searchUri() {
     final parts = <String>[
       'sort:random',
+      if (minHeight != null) 'height:>=$minHeight',
       if (tags.trim().isNotEmpty) tags.trim(),
     ];
     return Uri.https('safebooru.org', '/index.php', {
@@ -49,14 +54,7 @@ class SafebooruSource implements WallpaperSource {
 
   @override
   Future<List<PinCandidate>> fetch({int scrollRounds = 4}) async {
-    final resp = await _client.get(searchUri(), headers: {
-      // Safebooru 403s the default Dart/curl UA.
-      'User-Agent': 'WallPin/0.1 (personal wallpaper roulette)',
-    });
-    if (resp.statusCode != 200) {
-      throw Exception('Safebooru search failed: HTTP ${resp.statusCode}');
-    }
-    return parsePosts(jsonDecode(resp.body));
+    return parsePosts(await getJson(_client, searchUri(), source: name));
   }
 
   /// Maps a Safebooru `/dapi/post/` array onto [PinCandidate]s. Pure and

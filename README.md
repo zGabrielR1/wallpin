@@ -22,8 +22,8 @@ This is fragile by nature (Pinterest changes markup), but fine for 1-user person
 - 🎲 **Change random wallpaper** roulette button — gradient pill with a soft glow; the die spins while rolling
 - **Categories**: pick vibes (Anime, Nature, Cars, Abstract, Art, Space, City, Minimal, Fantasy, Games, Sci-Fi, Flowers) — each roll picks one at random and maps it to every source's query language
 - **Wallhaven source**: public JSON API, keyless by default (SFW); optional API key unlocks sketchy/NSFW, tags, categories, sorting (random/toplist/…)
-- **Konachan source**: keyless Moebooru API (anime wallpapers), `order:random`, SFW mirror by default, optional tags
-- **Safebooru source**: keyless SFW-only anime booru, `sort:random`, shares the booru tag language with Konachan
+- **Konachan source**: keyless Moebooru API (anime wallpapers), `order:random`, SFW mirror by default, optional tags. Landscape images only, so it needs "Portrait only" turned off
+- **Safebooru source**: keyless SFW-only anime booru, `sort:random`, its own tag per category
 - **Openverse source**: keyless Creative-Commons photos & art, `aspect_ratio=tall`, optional token for a higher rate limit
 - **Pinterest account manager**: strict login detection + explicit log out / switch account (Settings or the login screen), Google sign-in popup handled in-WebView
 - History cache: configurable count (default 10) + retention days (default 30)
@@ -61,6 +61,10 @@ lib/
     safebooru_source.dart      # Safebooru SFW-only anime booru source (keyless)
     openverse_source.dart      # Openverse CC photos & art source (keyless)
     categories.dart            # preset categories → per-source query terms
+    source_settings.dart       # all per-source settings: keys, defaults, load/save
+    candidate_collector.dart   # queries all sources in parallel, then filters
+    pinterest_browser.dart     # the one headless WebView, one job at a time
+    http_json.dart             # shared HTTP client, user agent and JSON GET
     source_registry.dart       # builds enabled sources from settings
     filter_service.dart        # include/exclude + portrait filtering
     wallpaper_service.dart     # download (originals→thumb fallback) + MethodChannel
@@ -72,21 +76,32 @@ lib/
   widgets/
     roulette_button.dart       # gradient roulette button (spins while rolling)
 android/app/src/main/...       # MainActivity.kt (wallpaper + scheduler channels),
+                               # WallpaperSetter.kt (downsampled decode + set),
                                # WallpaperWorker.kt (pure-native periodic auto-change)
 ```
 
 ## Run it (Windows)
 
-Flutter isn't installed on this machine yet. Install once:
+Install Flutter once:
 
 ```powershell
 winget install -e --id Google.FlutterSDK  # or choco install flutter
 flutter doctor
-flutter pub get   # inside D:\Downloads\wallpin
+flutter pub get   # inside this folder
 flutter run       # plug in an Android phone with USB debugging
 ```
 
 Emulators can't set real wallpapers well — use a physical Android device.
+
+## Releases
+
+`.github/workflows/build.yml` analyzes, tests and builds every push. To release:
+
+1. Bump `version` in `pubspec.yaml` (raise the `+N` build number every time).
+2. Push a matching tag, e.g. `v0.5.0-rc.1`. The workflow drafts a GitHub release with the signed APK (`-rc` tags become pre-releases).
+3. Install and check the APK, then publish the draft.
+
+Signing uses the repository secrets `WALLPIN_KEYSTORE_BASE64` and `WALLPIN_KEYSTORE_PASSWORD`. Keep a backup of the keystore: without it, users have to uninstall before they can update.
 
 ## iOS note
 

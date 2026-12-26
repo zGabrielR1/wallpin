@@ -44,21 +44,16 @@ class FilterService {
 
   List<PinCandidate> apply(List<PinCandidate> input) {
     final exclude = {..._defaultExclude, ...excludeKeywords}.map((e) => e.toLowerCase()).toList();
-    final include = includeKeywords.map((e) => e.toLowerCase()).toList();
 
     return input.where((c) {
       final hay = '${c.title ?? ''} ${c.pinId}'.toLowerCase();
       if (exclude.any((k) => k.isNotEmpty && hay.contains(k))) return false;
       if (portraitOnly && c.width != null && c.height != null) {
         if (c.height! < c.width!) return false; // landscape → skip
-        if (c.height! < minHeight) return false;
+        if (!c.isThumbnailSize && c.height! < minHeight) return false;
       }
-      if (include.isNotEmpty) {
-        // When include terms exist we searched for one already; keep anything
-        // that isn't excluded. (Title matching is best-effort — Pinterest
-        // search already scoped the results.)
-        return true;
-      }
+      // Include keywords aren't matched here: they already scoped the search,
+      // and titles are too unreliable to filter on.
       return true;
     }).toList();
   }

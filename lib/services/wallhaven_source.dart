@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import 'package:http/http.dart' as http;
 
+import 'http_json.dart';
 import 'wallpaper_source.dart';
 
 /// Wallpaper source backed by the public Wallhaven JSON API
@@ -36,7 +35,7 @@ class WallhavenSource implements WallpaperSource {
     this.apiKey,
     this.portraitOnly = true,
     http.Client? client,
-  }) : _client = client ?? http.Client();
+  }) : _client = client ?? sharedHttpClient;
 
   @override
   String get name => 'Wallhaven';
@@ -57,11 +56,7 @@ class WallhavenSource implements WallpaperSource {
 
   @override
   Future<List<PinCandidate>> fetch({int scrollRounds = 4}) async {
-    final resp = await _client.get(searchUri());
-    if (resp.statusCode != 200) {
-      throw Exception('Wallhaven search failed: HTTP ${resp.statusCode}');
-    }
-    return parseSearch(jsonDecode(resp.body));
+    return parseSearch(await getJson(_client, searchUri(), source: name));
   }
 
   /// Maps a Wallhaven `/search` response body onto [PinCandidate]s.

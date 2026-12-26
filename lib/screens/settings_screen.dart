@@ -1,16 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/categories.dart';
 import '../services/filter_service.dart';
 import '../services/history_store.dart';
 import '../services/pinterest_session.dart';
+import '../services/prefetch_service.dart';
 import '../services/scheduler_service.dart';
+import '../services/source_settings.dart';
 
 class SettingsScreen extends StatefulWidget {
   final PinterestSession session;
-  const SettingsScreen({super.key, required this.session});
+  final HistoryStore history;
+  final PrefetchService prefetch;
+  const SettingsScreen({super.key, required this.session, required this.history, required this.prefetch});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -46,6 +51,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     SharedPreferences.getInstance().then((p) {
+      if (!mounted) return;
       setState(() {
         _prefs = p;
         final f = FilterService(p);
@@ -53,24 +59,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _exclude.text = f.excludeKeywords.join(', ');
         _portraitOnly = f.portraitOnly;
         _autoEnabled = SchedulerService.isEnabled(p);
-        _hours = SchedulerService.intervalHours(p).toDouble();
-        _maxEntries = (p.getInt('history_max_entries') ?? 10).toDouble();
-        _retention = (p.getInt('history_retention_days') ?? 30).toDouble();
-        _boards.text = p.getString('extra_boards') ?? '';
-        _whEnabled = p.getBool('wallhaven_enabled') ?? true;
-        _whQuery.text = p.getString('wallhaven_query') ?? '';
-        _whKey.text = p.getString('wallhaven_apikey') ?? '';
-        _whPurity = p.getString('wallhaven_purity') ?? '100';
-        _whCategories = p.getString('wallhaven_categories') ?? '111';
-        _whSorting = p.getString('wallhaven_sorting') ?? 'random';
-        _kcEnabled = p.getBool('konachan_enabled') ?? false;
-        _kcSafe = p.getBool('konachan_safe') ?? true;
-        _kcTags.text = p.getString('konachan_tags') ?? '';
-        _sbEnabled = p.getBool('safebooru_enabled') ?? true;
-        _sbTags.text = p.getString('safebooru_tags') ?? '';
-        _ovEnabled = p.getBool('openverse_enabled') ?? false;
-        _ovQuery.text = p.getString('openverse_query') ?? '';
-        _ovKey.text = p.getString('openverse_apikey') ?? '';
+        _hours = SchedulerService.intervalHours(p).clamp(1, 168).toDouble();
+        _maxEntries = widget.history.maxEntries.clamp(1, 50).toDouble();
+        _retention = widget.history.retentionDays.clamp(1, 365).toDouble();
+        final s = SourceSettings.load(p);
+        _boards.text = s.extraBoards;
+        _whEnabled = s.wallhavenEnabled;
+        _whQuery.text = s.wallhavenQuery;
+        _whKey.text = s.wallhavenApiKey;
+        _whPurity = s.wallhavenPurity;
+        _whCategories = s.wallhavenCategories;
+        _whSorting = s.wallhavenSorting;
+        _kcEnabled = s.konachanEnabled;
+        _kcSafe = s.konachanSafe;
+        _kcTags.text = s.konachanTags;
+        _sbEnabled = s.safebooruEnabled;
+        _sbTags.text = s.safebooruTags;
+        _ovEnabled = s.openverseEnabled;
+        _ovQuery.text = s.openverseQuery;
+        _ovKey.text = s.openverseApiKey;
         _categories
           ..clear()
           ..addAll(selectedCategoryNames(p));
@@ -78,35 +85,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
+  @override
+  void dispose() {
+    for (final c in [_include, _exclude, _boards, _whQuery, _whKey, _kcTags, _sbTags, _ovQuery, _ovKey]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  static List<String> _splitKeywords(String text) =>
+      text.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+
   Future<void> _save() async {
     final p = _prefs;
     if (p == null) return;
+    final before = PrefetchService.configFingerprint(p);
     await FilterService(p).save(
-      include: _include.text.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList(),
-      exclude: _exclude.text.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList(),
+      include: _splitKeywords(_include.text),
+      exclude: _splitKeywords(_exclude.text),
       portraitOnly: _portraitOnly,
     );
-    // History config first: SchedulerService.save passes these to the native worker.
-    final h = HistoryStore(p);
-    await h.load();
-    await h.setConfig(maxEntries: _maxEntries.round(), retentionDays: _retention.round());
-    await p.setString('extra_boards', _boards.text);
-    await p.setBool('wallhaven_enabled', _whEnabled);
-    await p.setString('wallhaven_query', _whQuery.text);
-    await p.setString('wallhaven_apikey', _whKey.text.trim());
-    await p.setString('wallhaven_purity', _whPurity);
-    await p.setString('wallhaven_categories', _whCategories);
-    await p.setString('wallhaven_sorting', _whSorting);
-    await p.setBool('konachan_enabled', _kcEnabled);
-    await p.setString('konachan_tags', _kcTags.text);
-    await p.setBool('konachan_safe', _kcSafe);
-    await p.setBool('safebooru_enabled', _sbEnabled);
-    await p.setString('safebooru_tags', _sbTags.text);
-    await p.setBool('openverse_enabled', _ovEnabled);
-    await p.setString('openverse_query', _ovQuery.text);
-    await p.setString('openverse_apikey', _ovKey.text.trim());
+    await SourceSettings(
+      wallhavenEnabled: _whEnabled,
+      wallhavenQuery: _whQuery.text,
+      wallhavenApiKey: _whKey.text,
+      wallhavenPurity: _whPurity,
+      wallhavenCategories: _whCategories,
+      wallhavenSorting: _whSorting,
+      konachanEnabled: _kcEnabled,
+      konachanTags: _kcTags.text,
+      konachanSafe: _kcSafe,
+      safebooruEnabled: _sbEnabled,
+      safebooruTags: _sbTags.text,
+      openverseEnabled: _ovEnabled,
+      openverseQuery: _ovQuery.text,
+      openverseApiKey: _ovKey.text,
+      extraBoards: _boards.text,
+    ).save(p);
     await p.setString(kCategoriesKey, _categories.join(', '));
+    // History config first: SchedulerService.save passes these to the native worker.
+    await widget.history.setConfig(maxEntries: _maxEntries.round(), retentionDays: _retention.round());
     await SchedulerService.save(p, enabled: _autoEnabled, hours: _hours.round());
+    if (PrefetchService.configFingerprint(p) != before) {
+      // Refills over the network, so don't hold up the confirmation.
+      unawaited(widget.prefetch.reset());
+    }
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Settings saved.')));
   }
 
@@ -155,7 +178,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () async {
-                      await CookieManager.instance().deleteAllCookies();
                       await widget.session.logout();
                       if (mounted) setState(() {});
                     },
@@ -228,7 +250,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           TextField(controller: _whKey, decoration: const InputDecoration(labelText: 'Wallhaven API key (optional)', hintText: 'unlocks sketchy/NSFW + higher rate limits')),
           const Divider(),
-          SwitchListTile(title: const Text('Konachan source'), subtitle: const Text('Anime wallpapers — keyless Moebooru API'), value: _kcEnabled, onChanged: (v) => setState(() => _kcEnabled = v)),
+          SwitchListTile(title: const Text('Konachan source'), subtitle: Text(_portraitOnly ? 'Landscape images only — turn off "Portrait only" above to use it' : 'Anime wallpapers — keyless Moebooru API'), value: _kcEnabled, onChanged: (v) => setState(() => _kcEnabled = v)),
           TextField(controller: _kcTags, decoration: const InputDecoration(labelText: 'Konachan tags', hintText: 'e.g. scenery landscape city')),
           SwitchListTile(title: const Text('Safe only (konachan.net)'), subtitle: const Text('Off uses konachan.com and may include NSFW'), value: _kcSafe, onChanged: (v) => setState(() => _kcSafe = v)),
           const Divider(),

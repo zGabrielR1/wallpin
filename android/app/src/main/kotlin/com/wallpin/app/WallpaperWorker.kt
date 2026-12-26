@@ -1,8 +1,6 @@
 package com.wallpin.app
 
-import android.app.WallpaperManager
 import android.content.Context
-import android.graphics.BitmapFactory
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +8,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -43,11 +42,7 @@ class WallpaperWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
             val file = download(pick.imageUrl, pick.id)
                 ?: return@withContext Result.retry()
 
-            val wm = applicationContext.getSystemService(Context.WALLPAPER_SERVICE) as WallpaperManager
-            val bmp = BitmapFactory.decodeFile(file.absolutePath)
-                ?: return@withContext Result.retry()
-            wm.setBitmap(bmp, null, true,
-                WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
+            WallpaperSetter.apply(applicationContext, file.absolutePath)
 
             appendPendingHistory(pick, file)
             pruneCache(maxEntries, retentionDays)
@@ -83,12 +78,12 @@ class WallpaperWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
                 if (i != idx) remaining.put(urls.get(i))
             }
             json.put("urls", remaining)
-            f.writeText(json.toString())
+            writeAtomically(f, json.toString())
             Pick(
                 id = obj.optString("id"),
                 pageUrl = obj.optString("pageUrl"),
                 imageUrl = obj.optString("imageUrl"),
-                title = obj.optString("title").ifEmpty { null },
+                title = obj.optText("title"),
             ).takeIf { it.imageUrl.isNotEmpty() }
         } catch (e: Exception) {
             null
@@ -135,7 +130,7 @@ class WallpaperWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
                         id = p.getString("id"),
                         pageUrl = "https://www.pinterest.com/pin/${p.getString("id")}/",
                         imageUrl = thumb,
-                        title = p.optString("description").ifEmpty { null },
+                        title = p.optText("description"),
                     )
                 )
             }
@@ -205,17 +200,25 @@ class WallpaperWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
                     .put("pageUrl", pick.pageUrl)
                     .put("imageUrl", pick.imageUrl)
                     .put("title", pick.title ?: JSONObject.NULL)
-                    .put("savedAt", System.currentTimeMillis())
+                    .put("savedAtMillis", System.currentTimeMillis())
                     .put("localPath", file.absolutePath)
             )
-            // Atomic write: temp + rename, so Dart never reads a half-file.
-            val tmp = File(applicationContext.cacheDir, "wallpin_pending_history.json.tmp")
-            tmp.writeText(arr.toString())
-            tmp.renameTo(f)
+            writeAtomically(f, arr.toString())
         } catch (e: Exception) {
             // History handoff is best-effort; wallpaper is already set.
         }
     }
+
+    /** Temp file + rename, so Dart never reads a half-written file. */
+    private fun writeAtomically(f: File, text: String) {
+        val tmp = File(f.path + ".tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(f)) throw IOException("Cannot replace ${f.name}")
+    }
+
+    /** Like optString, which returns the text "null" for a JSON null. */
+    private fun JSONObject.optText(key: String): String? =
+        if (isNull(key)) null else optString(key).ifEmpty { null }
 
     private fun pruneCache(maxEntries: Int, retentionDays: Int) {
         try {

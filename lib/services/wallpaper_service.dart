@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'http_json.dart';
+
 /// Sets the Android wallpaper via a tiny platform channel.
 ///
 /// Native side: `MainActivity.kt` implements `wallpin/wallpaper` →
@@ -11,6 +13,15 @@ import 'package:path_provider/path_provider.dart';
 /// `location`: 0 = home, 1 = lock, 2 = both.
 class WallpaperService {
   static const _channel = MethodChannel('wallpin/wallpaper');
+
+  static const _downloadTimeout = Duration(seconds: 60);
+
+  final http.Client _client;
+  final Future<Directory> Function() _cacheDir;
+
+  WallpaperService({http.Client? client, Future<Directory> Function() cacheDir = getTemporaryDirectory})
+      : _client = client ?? sharedHttpClient,
+        _cacheDir = cacheDir;
 
   static const _thumbSizes = ['/736x/', '/564x/', '/474x/', '/237x/', '/236x/'];
 
@@ -33,14 +44,16 @@ class WallpaperService {
     Exception? lastError;
     for (final u in tries) {
       try {
-        final resp = await http.get(Uri.parse(u));
-        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
-          final dir = await getTemporaryDirectory();
+        final resp = await _client.get(Uri.parse(u), headers: {'User-Agent': kUserAgent}).timeout(_downloadTimeout);
+        // Some hosts answer 200 with an HTML error page.
+        final isText = (resp.headers['content-type'] ?? '').startsWith('text/');
+        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty && !isText) {
+          final dir = await _cacheDir();
           final file = File('${dir.path}/wallpin_$pinId.jpg');
           await file.writeAsBytes(resp.bodyBytes);
           return file;
         }
-        lastError = Exception('Download failed: HTTP ${resp.statusCode} for $u');
+        lastError = Exception('Download failed: HTTP ${resp.statusCode}${isText ? ' (not an image)' : ''} for $u');
       } catch (e) {
         lastError = e is Exception ? e : Exception(e.toString());
       }

@@ -14,6 +14,13 @@ class HistoryScreen extends StatefulWidget {
 }
 
 class _HistoryScreenState extends State<HistoryScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // The background worker may have run while the app was open.
+    widget.history.importPending();
+  }
+
   Future<void> _reapply(String path) async {
     try {
       await WallpaperService().setWallpaper(File(path));
@@ -24,7 +31,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: widget.history, builder: (context, _) => _buildPage(context));
+
+  Widget _buildPage(BuildContext context) {
     final entries = widget.history.entries;
     return Scaffold(
       appBar: AppBar(title: Text('Recent wallpapers (${entries.length})')),
