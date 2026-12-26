@@ -16,3 +16,12 @@ android/local.properties
 
 # OS
 .DS_Store
+
+# Generated / installed, never committed
+.widget_preview/
+node_modules/
+
+# Signing material
+*.jks
+*.keystore
+key.properties
