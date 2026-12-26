@@ -63,7 +63,7 @@ lib/
     categories.dart            # preset categories → per-source query terms
     source_settings.dart       # all per-source settings: keys, defaults, load/save
     candidate_collector.dart   # queries all sources in parallel, then filters
-    pinterest_browser.dart     # the one headless WebView, one job at a time
+    pinterest_browser.dart     # headless WebView jobs, one at a time
     http_json.dart             # shared HTTP client, user agent and JSON GET
     source_registry.dart       # builds enabled sources from settings
     filter_service.dart        # include/exclude + portrait filtering

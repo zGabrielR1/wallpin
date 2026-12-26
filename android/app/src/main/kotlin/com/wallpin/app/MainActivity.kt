@@ -1,5 +1,6 @@
 package com.wallpin.app
 
+import android.content.Context
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -19,6 +20,22 @@ class MainActivity : FlutterActivity() {
     private val networkRequired = Constraints.Builder()
         .setRequiredNetworkType(NetworkType.CONNECTED)
         .build()
+
+    /**
+     * Android 12+ recreates the activity when a new wallpaper changes the
+     * system colors, i.e. in the middle of every roll. The engine has to
+     * outlive that, or Dart is killed before it records the wallpaper.
+     */
+    override fun provideFlutterEngine(context: Context): FlutterEngine =
+        engine ?: FlutterEngine(context.applicationContext).also { engine = it }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) {
+            engine?.destroy()
+            engine = null
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -88,5 +105,6 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val AUTO_WORK_NAME = "wallpin.autoChange"
+        var engine: FlutterEngine? = null
     }
 }
